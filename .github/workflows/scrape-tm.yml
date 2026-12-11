@@ -1,0 +1,40 @@
+name: Scrape Transfermarkt squads (slow, polite)
+
+# تجربة سحب بطيء؛ للتشغيل اليدوي فقط. mode=probe (3 أندية) أو run (الكل). يتوقف عند أول حظر.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'probe | run'
+        default: 'probe'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: scrape-tm
+  cancel-in-progress: false
+
+jobs:
+  scrape:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install beautifulsoup4
+      - name: Scrape
+        run: python3 scrape_tm.py "${{ github.event.inputs.mode || 'probe' }}"
+      - name: Commit
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add tm/tm_scraped.json || true
+          if git diff --cached --quiet; then echo "no changes"; else
+            git commit -m "data: scraped TM squads $(date -u +%F)"
+            git pull --rebase origin "${GITHUB_REF_NAME}" || true
+            git push
+          fi
