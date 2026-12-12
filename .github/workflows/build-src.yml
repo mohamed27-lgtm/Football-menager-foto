@@ -1,0 +1,156 @@
+name: Test and build APK from private source
+
+# يسحب الكود من المستودع الخاص (بمفتاح SRC_TOKEN للقراءة فقط) ويختبره ويبني APK
+# ويرفعه كإصدار هنا. التشغيل يدوي.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'branch of the private repo'
+        default: 'main'
+      run_tests:
+        description: 'run engine tests too (true/false)'
+        default: 'true'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-src
+  cancel-in-progress: false
+
+env:
+  SRC_REPO: mohamed27-lgtm/football-manager-
+
+jobs:
+  test:
+    if: ${{ inputs.run_tests == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.SRC_REPO }}
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.SRC_TOKEN }}
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.3'
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter test --reporter expanded
+
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.SRC_REPO }}
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.SRC_TOKEN }}
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.3'
+          channel: stable
+          cache: true
+
+      - name: Add Android platform files if missing
+        run: |
+          if [ ! -d android ]; then
+            flutter create --project-name football_manager --org com.footballmanager --platforms=android /tmp/shell
+            cp -r /tmp/shell/android ./android
+          fi
+
+      - name: Manifest edits
+        run: |
+          python3 - <<'PY'
+          import re, pathlib
+          p = pathlib.Path('android/app/src/main/AndroidManifest.xml')
+          s = p.read_text(encoding='utf-8')
+          if 'android.permission.INTERNET' not in s:
+              s = re.sub(r'(<manifest[^>]*>)', r'\1\n    <uses-permission android:name="android.permission.INTERNET"/>', s, count=1)
+          s = re.sub(r'android:label="[^"]*"', 'android:label="Manager XI"', s, count=1)
+          if 'permission.AD_ID' not in s:
+              s = re.sub(r'(<manifest[^>]*>)', r'\1\n    <uses-permission android:name="com.google.android.gms.permission.AD_ID"/>', s, count=1)
+          if '<queries>' not in s:
+              s = s.replace('<application', '<queries>\n        <intent><action android:name="android.intent.action.VIEW"/><data android:scheme="https"/></intent>\n        <intent><action android:name="android.intent.action.SENDTO"/><data android:scheme="mailto"/></intent>\n    </queries>\n    <application', 1)
+          p.write_text(s, encoding='utf-8')
+          PY
+
+      - name: Add LevelPlay Android dependencies
+        run: |
+          f=android/app/build.gradle
+          [ -f "$f" ] || f=android/app/build.gradle.kts
+          if ! grep -q "play-services-ads-identifier" "$f"; then
+            if [ "$f" = android/app/build.gradle ]; then
+              printf "\ndependencies {\n    implementation 'com.google.android.gms:play-services-ads-identifier:18.2.0'\n    implementation 'com.google.android.gms:play-services-appset:16.1.0'\n}\n" >> "$f"
+            else
+              printf "\ndependencies {\n    implementation(\"com.google.android.gms:play-services-ads-identifier:18.2.0\")\n    implementation(\"com.google.android.gms:play-services-appset:16.1.0\")\n}\n" >> "$f"
+            fi
+          fi
+
+      - name: Apply app icon and launch screen
+        continue-on-error: true
+        run: |
+          pip install --quiet pillow
+          python3 tools/android_brand.py
+
+      - name: Bundle league data into the app
+        run: python3 tools/make_assets.py
+
+      - name: Fetch real coaches
+        continue-on-error: true
+        run: |
+          python3 tools/fetch_coaches.py
+          [ -f assets/coaches.json ] || echo '{}' > assets/coaches.json
+          [ -f assets/coach_pool.json ] || echo '[]' > assets/coach_pool.json
+
+      - name: Add Arabic font (Tajawal)
+        continue-on-error: true
+        run: |
+          mkdir -p assets/fonts
+          ok=1
+          for w in Regular Medium Bold ExtraBold Black; do
+            curl -fsSL --retry 4 -o assets/fonts/Tajawal-$w.ttf \
+              https://raw.githubusercontent.com/google/fonts/main/ofl/tajawal/Tajawal-$w.ttf || ok=0
+          done
+          if [ "$ok" = 1 ]; then python3 tools/add_font.py; else rm -rf assets/fonts; echo "font skipped"; fi
+
+      - run: flutter pub get
+
+      - name: Use fixed signing key
+        run: |
+          mkdir -p ~/.android
+          cp tools/debug.keystore ~/.android/debug.keystore
+
+      - name: Build APK
+        shell: bash
+        run: |
+          flutter build apk --release \
+            --dart-define=LEVELPLAY_APP_KEY=${{ vars.LEVELPLAY_APP_KEY }} \
+            --dart-define=LEVELPLAY_REWARDED_ID=${{ vars.LEVELPLAY_REWARDED_ID }} \
+            --dart-define=LEVELPLAY_INTERSTITIAL_ID=${{ vars.LEVELPLAY_INTERSTITIAL_ID }} \
+            --dart-define=LEVELPLAY_BANNER_ID=${{ vars.LEVELPLAY_BANNER_ID }} \
+            --dart-define=SUPABASE_URL=${{ secrets.SUPABASE_URL }} \
+            --dart-define=SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}
+
+      - name: Publish APK to a release in this (public) repo
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cp build/app/outputs/flutter-apk/app-release.apk football_manager.apk
+          gh release view apk-latest >/dev/null 2>&1 || \
+            gh release create apk-latest --title "Latest APK" --notes "Auto-built APK (debug-signed, for testing)"
+          gh release upload apk-latest football_manager.apk --clobber
+          gh release view apk-latest --json url --jq .url
