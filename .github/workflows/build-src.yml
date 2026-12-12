@@ -76,9 +76,14 @@ jobs:
       - name: Add Android platform files if missing
         run: |
           if [ ! -d android ]; then
-            flutter create --project-name football_manager --org com.footballmanager --platforms=android /tmp/shell
+            flutter create --project-name game --org com.managerxi --platforms=android /tmp/shell
             cp -r /tmp/shell/android ./android
           fi
+
+      - name: Verify application id
+        run: |
+          grep -n "applicationId\|namespace" android/app/build.gradle* | head
+          grep -q 'com.managerxi.game' android/app/build.gradle* || { echo "application id is NOT com.managerxi.game"; exit 1; }
 
       - name: Manifest edits
         run: |
