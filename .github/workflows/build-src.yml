@@ -161,11 +161,15 @@ jobs:
           $bt/zipalign -c -P 16 -v 4 $apk | tail -15 || echo "16KB alignment: NOT aligned"
           flutter --version | head -2
 
-      - name: Publish APK to a release in this (public) repo
+      - name: Publish APK to a release in the PRIVATE source repo
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ secrets.APK_TOKEN }}
+          GH_REPO: ${{ env.SRC_REPO }}
         run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "APK_TOKEN secret is missing: the APK is NOT published anywhere (it is never published to this public repo)."
+            exit 1
+          fi
           cp build/app/outputs/flutter-apk/app-release.apk football_manager.apk
           tag="${{ inputs.release_tag }}"
           gh release view "$tag" >/dev/null 2>&1 || \
