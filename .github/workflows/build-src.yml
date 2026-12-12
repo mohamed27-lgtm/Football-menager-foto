@@ -13,7 +13,7 @@ on:
         default: 'true'
       flutter:
         description: 'Flutter version (e.g. 3.24.3 or 3.38.x)'
-        default: '3.24.3'
+        default: '3.38.x'
       release_tag:
         description: 'release tag to upload the APK to'
         default: 'apk-latest'
@@ -142,7 +142,7 @@ jobs:
       - name: Build APK
         shell: bash
         run: |
-          flutter build apk --release \
+          flutter build apk --release --obfuscate --split-debug-info=build/symbols \
             --dart-define=LEVELPLAY_APP_KEY=${{ vars.LEVELPLAY_APP_KEY }} \
             --dart-define=LEVELPLAY_REWARDED_ID=${{ vars.LEVELPLAY_REWARDED_ID }} \
             --dart-define=LEVELPLAY_INTERSTITIAL_ID=${{ vars.LEVELPLAY_INTERSTITIAL_ID }} \
@@ -175,4 +175,5 @@ jobs:
           gh release view "$tag" >/dev/null 2>&1 || \
             gh release create "$tag" --title "APK $tag" --notes "Auto-built APK (debug-signed, for testing)"
           gh release upload "$tag" football_manager.apk --clobber
+          (cd build && zip -qr ../debug-symbols.zip symbols) && gh release upload "$tag" debug-symbols.zip --clobber
           gh release view "$tag" --json url --jq .url
