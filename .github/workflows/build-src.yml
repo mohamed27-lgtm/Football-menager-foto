@@ -15,8 +15,11 @@ on:
         description: 'Flutter version (e.g. 3.24.3 or 3.38.x)'
         default: '3.38.x'
       release_tag:
-        description: 'release tag to upload the APK to'
+        description: 'release tag to upload the APK/AAB to'
         default: 'apk-latest'
+      format:
+        description: 'apk (debug key, for testing) or aab (upload key, for Google Play)'
+        default: 'apk'
 
 permissions:
   contents: write
@@ -139,10 +142,43 @@ jobs:
           mkdir -p ~/.android
           cp tools/debug.keystore ~/.android/debug.keystore
 
-      - name: Build APK
-        shell: bash
+      - name: Configure upload signing (AAB only)
+        if: ${{ inputs.format == 'aab' }}
+        env:
+          UPLOAD_STORE_PASSWORD: ${{ secrets.UPLOAD_STORE_PASSWORD }}
         run: |
-          flutter build apk --release --obfuscate --split-debug-info=build/symbols \
+          [ -n "$UPLOAD_STORE_PASSWORD" ] || { echo "UPLOAD_STORE_PASSWORD secret is missing"; exit 1; }
+          [ -f tools/upload.keystore ] || { echo "tools/upload.keystore is missing in the source repo"; exit 1; }
+          python3 - <<'PY'
+          import os, pathlib, re
+          p = pathlib.Path('android/app/build.gradle.kts')
+          s = p.read_text(encoding='utf-8')
+          ks = os.path.abspath('tools/upload.keystore')
+          cfg = (
+              'signingConfigs {\n'
+              '        create("upload") {\n'
+              '            storeFile = file("%s")\n'
+              '            storePassword = System.getenv("UPLOAD_STORE_PASSWORD")\n'
+              '            keyAlias = "upload"\n'
+              '            keyPassword = System.getenv("UPLOAD_STORE_PASSWORD")\n'
+              '        }\n'
+              '    }\n'
+              '    buildTypes {' % ks)
+          assert 'buildTypes {' in s, 'buildTypes block not found'
+          s = s.replace('buildTypes {', cfg, 1)
+          s, n = re.subn(r'signingConfig\s*=\s*signingConfigs\.getByName\("debug"\)', 'signingConfig = signingConfigs.getByName("upload")', s, count=1)
+          assert n == 1, 'release signingConfig line not found'
+          p.write_text(s, encoding='utf-8')
+          PY
+          grep -n "upload" android/app/build.gradle.kts
+
+      - name: Build
+        shell: bash
+        env:
+          UPLOAD_STORE_PASSWORD: ${{ secrets.UPLOAD_STORE_PASSWORD }}
+        run: |
+          target=apk; [ "${{ inputs.format }}" = "aab" ] && target=appbundle
+          flutter build $target --release --obfuscate --split-debug-info=build/symbols \
             --dart-define=LEVELPLAY_APP_KEY=${{ vars.LEVELPLAY_APP_KEY }} \
             --dart-define=LEVELPLAY_REWARDED_ID=${{ vars.LEVELPLAY_REWARDED_ID }} \
             --dart-define=LEVELPLAY_INTERSTITIAL_ID=${{ vars.LEVELPLAY_INTERSTITIAL_ID }} \
@@ -150,7 +186,13 @@ jobs:
             --dart-define=SUPABASE_URL=${{ secrets.SUPABASE_URL }} \
             --dart-define=SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}
 
+      - name: Show the AAB signing certificate
+        if: ${{ inputs.format == 'aab' }}
+        run: |
+          keytool -printcert -jarfile build/app/outputs/bundle/release/app-release.aab | grep -E "Owner|SHA256|Valid" | head -4
+
       - name: Check target SDK and 16 KB alignment
+        if: ${{ inputs.format != 'aab' }}
         continue-on-error: true
         run: |
           apk=build/app/outputs/flutter-apk/app-release.apk
@@ -170,10 +212,16 @@ jobs:
             echo "APK_TOKEN secret is missing: the APK is NOT published anywhere (it is never published to this public repo)."
             exit 1
           fi
-          cp build/app/outputs/flutter-apk/app-release.apk football_manager.apk
+          if [ "${{ inputs.format }}" = "aab" ]; then
+            cp build/app/outputs/bundle/release/app-release.aab football_manager.aab
+            file=football_manager.aab
+          else
+            cp build/app/outputs/flutter-apk/app-release.apk football_manager.apk
+            file=football_manager.apk
+          fi
           tag="${{ inputs.release_tag }}"
           gh release view "$tag" >/dev/null 2>&1 || \
-            gh release create "$tag" --title "APK $tag" --notes "Auto-built APK (debug-signed, for testing)"
-          gh release upload "$tag" football_manager.apk --clobber
+            gh release create "$tag" --title "Build $tag" --notes "Auto-built (APK is debug-signed for testing; AAB is upload-key-signed for Google Play)"
+          gh release upload "$tag" "$file" --clobber
           (cd build && zip -qr ../debug-symbols.zip symbols) && gh release upload "$tag" debug-symbols.zip --clobber
           gh release view "$tag" --json url --jq .url
