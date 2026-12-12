@@ -113,6 +113,35 @@ jobs:
             fi
           fi
 
+      - name: Add LevelPlay network adapters
+        run: |
+          python3 - <<'PY'
+          import os, re, pathlib
+          lst = pathlib.Path('tools/levelplay_adapters.txt')
+          if not lst.exists():
+              print('no adapter list; skipping'); raise SystemExit
+          items = []
+          for ln in lst.read_text().splitlines():
+              ln = ln.strip()
+              if not ln or ln.startswith('#'):
+                  continue
+              if not re.fullmatch(r'[A-Za-z0-9_.\-]+:[A-Za-z0-9_.\-]+:[A-Za-z0-9_.\-]+', ln):
+                  raise SystemExit('bad adapter line: ' + ln)
+              items.append(ln)
+          if not items:
+              print('adapter list empty'); raise SystemExit
+          g = pathlib.Path('android/app/build.gradle')
+          kts = not g.exists()
+          if kts:
+              g = pathlib.Path('android/app/build.gradle.kts')
+          body = '\ndependencies {\n'
+          for i in items:
+              body += ('    implementation("%s")\n' % i) if kts else ("    implementation '%s'\n" % i)
+          body += '}\n'
+          g.write_text(g.read_text() + body)
+          print('added adapters:', *items, sep='\n  ')
+          PY
+
       - name: Apply app icon and launch screen
         continue-on-error: true
         run: |
