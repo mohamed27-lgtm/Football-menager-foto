@@ -218,12 +218,23 @@ jobs:
             --dart-define=LEVELPLAY_INTERSTITIAL_ID=${{ secrets.LEVELPLAY_INTERSTITIAL_ID }} \
             --dart-define=LEVELPLAY_BANNER_ID=${{ secrets.LEVELPLAY_BANNER_ID }} \
             --dart-define=SUPABASE_URL=${{ secrets.SUPABASE_URL }} \
-            --dart-define=SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}
+            --dart-define=SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }} \
+            --dart-define=FIREBASE_API_KEY=${{ secrets.FIREBASE_API_KEY }} \
+            --dart-define=FIREBASE_APP_ID=${{ secrets.FIREBASE_APP_ID }} \
+            --dart-define=FIREBASE_PROJECT_ID=${{ secrets.FIREBASE_PROJECT_ID }} \
+            --dart-define=FIREBASE_SENDER_ID=${{ secrets.FIREBASE_SENDER_ID }} \
+            --dart-define=GOOGLE_WEB_CLIENT_ID=${{ secrets.GOOGLE_WEB_CLIENT_ID }}
 
       - name: Show the AAB signing certificate
         if: ${{ inputs.format == 'aab' }}
         run: |
-          keytool -printcert -jarfile build/app/outputs/bundle/release/app-release.aab | grep -E "Owner|SHA256|Valid" | head -4
+          keytool -printcert -jarfile build/app/outputs/bundle/release/app-release.aab | grep -E "Owner|SHA1|SHA256|Valid" | head -5
+
+      - name: Show the APK signing certificate (public fingerprint)
+        if: ${{ inputs.format != 'aab' }}
+        continue-on-error: true
+        run: |
+          keytool -printcert -jarfile build/app/outputs/flutter-apk/app-release.apk | grep -E "Owner|SHA1|SHA256" | head -4
 
       - name: Check target SDK and 16 KB alignment
         if: ${{ inputs.format != 'aab' }}
