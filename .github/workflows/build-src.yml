@@ -139,6 +139,16 @@ jobs:
               body += ('    implementation("%s")\n' % i) if kts else ("    implementation '%s'\n" % i)
           body += '}\n'
           g.write_text(g.read_text() + body)
+          if any('pangle' in i for i in items):
+              rg = pathlib.Path('android/build.gradle')
+              rk = pathlib.Path('android/build.gradle.kts')
+              if rk.exists():
+                  rk.write_text(rk.read_text() + '\nallprojects {\n    repositories {\n        maven { url = uri("https://artifact.bytedance.com/repository/pangle") }\n    }\n}\n')
+              elif rg.exists():
+                  rg.write_text(rg.read_text() + "\nallprojects {\n    repositories {\n        maven { url 'https://artifact.bytedance.com/repository/pangle' }\n    }\n}\n")
+              else:
+                  raise SystemExit('root gradle file not found for pangle repo')
+              print('added Pangle maven repository')
           print('added adapters:', *items, sep='\n  ')
           PY
 
