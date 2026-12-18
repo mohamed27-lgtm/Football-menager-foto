@@ -234,7 +234,8 @@ jobs:
         if: ${{ inputs.format != 'aab' }}
         continue-on-error: true
         run: |
-          keytool -printcert -jarfile build/app/outputs/flutter-apk/app-release.apk | grep -E "Owner|SHA1|SHA256" | head -4
+          bt=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
+          $bt/apksigner verify --print-certs build/app/outputs/flutter-apk/app-release.apk | grep -E "certificate (DN|SHA-1)" | head -4
 
       - name: Check target SDK and 16 KB alignment
         if: ${{ inputs.format != 'aab' }}
