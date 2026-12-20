@@ -20,6 +20,12 @@ on:
       format:
         description: 'apk (debug key, for testing) or aab (upload key, for Google Play)'
         default: 'apk'
+      test_path:
+        description: 'optional: run only this test file (e.g. test/spatial_test.dart); empty = all'
+        default: ''
+      build:
+        description: 'build the APK/AAB too (true/false); false = tests only'
+        default: 'true'
 
 permissions:
   contents: write
@@ -49,9 +55,10 @@ jobs:
           channel: stable
           cache: true
       - run: flutter pub get
-      - run: flutter test --reporter expanded
+      - run: flutter test --reporter expanded ${{ inputs.test_path }}
 
   apk:
+    if: ${{ inputs.build != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
