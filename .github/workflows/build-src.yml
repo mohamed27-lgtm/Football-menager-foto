@@ -27,6 +27,10 @@ on:
         description: 'build the APK/AAB too (true/false); false = tests only'
         default: 'true'
 
+      shots:
+        description: 'render UI screenshots into the private repo release ui-shots (true/false)'
+        default: 'false'
+
 permissions:
   contents: write
 
@@ -56,6 +60,33 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter test --reporter expanded ${{ inputs.test_path }}
+
+  shots:
+    if: ${{ inputs.shots == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.SRC_REPO }}
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.SRC_TOKEN }}
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ inputs.flutter }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter test test/ui_shots_test.dart --dart-define=SHOTS=true
+      - name: Publish screenshots to a release in the PRIVATE source repo
+        env:
+          GH_TOKEN: ${{ secrets.APK_TOKEN }}
+          GH_REPO: ${{ env.SRC_REPO }}
+        run: |
+          (cd build/shots && zip -qr ../../ui-shots.zip .)
+          gh release view ui-shots >/dev/null 2>&1 || gh release create ui-shots --title "UI screenshots" --notes "Auto-rendered screens" --latest=false
+          gh release upload ui-shots ui-shots.zip --clobber
 
   apk:
     if: ${{ inputs.build != 'false' }}
