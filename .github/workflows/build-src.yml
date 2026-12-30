@@ -27,6 +27,10 @@ on:
         description: 'build the APK/AAB too (true/false); false = tests only'
         default: 'true'
 
+      safe_art:
+        description: 'store-safe build: no real player photos, crests, logos or trophies (true/false)'
+        default: 'false'
+
       shots:
         description: 'render UI screenshots into the private repo release ui-shots (true/false)'
         default: 'false'
@@ -199,6 +203,10 @@ jobs:
       - name: Bundle league data into the app
         run: python3 tools/make_assets.py
 
+      - name: Remove real art (store-safe build)
+        if: ${{ inputs.safe_art == 'true' }}
+        run: python3 tools/strip_real_art.py
+
       - name: Fetch real coaches
         continue-on-error: true
         run: |
@@ -288,6 +296,7 @@ jobs:
         run: |
           target=apk; [ "${{ inputs.format }}" = "aab" ] && target=appbundle
           flutter build $target --release --obfuscate --split-debug-info=build/symbols \
+            --dart-define=SAFE_ART=${{ inputs.safe_art == 'true' }} \
             --dart-define=LEVELPLAY_APP_KEY=${{ secrets.LEVELPLAY_APP_KEY }} \
             --dart-define=LEVELPLAY_REWARDED_ID=${{ secrets.LEVELPLAY_REWARDED_ID }} \
             --dart-define=LEVELPLAY_INTERSTITIAL_ID=${{ secrets.LEVELPLAY_INTERSTITIAL_ID }} \
@@ -304,6 +313,17 @@ jobs:
         if: ${{ inputs.format == 'aab' }}
         run: |
           keytool -printcert -jarfile build/app/outputs/bundle/release/app-release.aab | grep -E "Owner|SHA1|SHA256|Valid" | head -5
+
+      - name: Check the AAB (version, target SDK, images)
+        if: ${{ inputs.format == 'aab' }}
+        run: |
+          aab=build/app/outputs/bundle/release/app-release.aab
+          curl -fsSL --retry 3 -o /tmp/bundletool.jar https://github.com/google/bundletool/releases/download/1.18.1/bundletool-all-1.18.1.jar
+          java -jar /tmp/bundletool.jar validate --bundle $aab > /dev/null
+          java -jar /tmp/bundletool.jar dump manifest --bundle $aab | grep -oE 'android:(versionCode|versionName|targetSdkVersion|minSdkVersion|debuggable)="[^"]*"'
+          n=$(unzip -l $aab | grep -cE 'assets/(crests|logos|trophies|competitions|league_logos|nat_crests)/.*\.(png|jpg|webp)' || true)
+          echo "real images in the bundle: $n"
+          if [ "${{ inputs.safe_art }}" = "true" ] && [ "$n" != "0" ]; then echo "store-safe build still has real images"; exit 1; fi
 
       - name: Show the APK signing certificate (public fingerprint)
         if: ${{ inputs.format != 'aab' }}
