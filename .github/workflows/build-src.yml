@@ -297,6 +297,7 @@ jobs:
           target=apk; [ "${{ inputs.format }}" = "aab" ] && target=appbundle
           flutter build $target --release --obfuscate --split-debug-info=build/symbols \
             --dart-define=SAFE_ART=${{ inputs.safe_art == 'true' }} \
+            --dart-define=STORE_BUILD=${{ inputs.format == 'aab' }} \
             --dart-define=LEVELPLAY_APP_KEY=${{ secrets.LEVELPLAY_APP_KEY }} \
             --dart-define=LEVELPLAY_REWARDED_ID=${{ secrets.LEVELPLAY_REWARDED_ID }} \
             --dart-define=LEVELPLAY_INTERSTITIAL_ID=${{ secrets.LEVELPLAY_INTERSTITIAL_ID }} \
